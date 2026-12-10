@@ -1,0 +1,15 @@
+{
+  "name": "agy-draft-tray",
+  "displayName": "Draft & Tray Guard",
+  "description": "Automatically preserves half-written prompts across unexpected Antigravity closures and provides Windows system tray minimize/restore.",
+  "version": "1.0.0",
+  "author": {
+    "name": "XiaozhuangXzsg"
+  },
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Draft & Tray Guard to inspect or restore unsent prompt drafts",
+    "Minimize Antigravity to the Windows system tray"
+  ]
+}

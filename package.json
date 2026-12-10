@@ -1,0 +1,13 @@
+{
+  "name": "agy-draft-tray",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Auto-save half-written Antigravity prompts across restarts and minimize Antigravity to the Windows system tray.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
