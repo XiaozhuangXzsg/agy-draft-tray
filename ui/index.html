@@ -6,14 +6,14 @@
   <title>Draft &amp; Tray Guard</title>
   <style>
     :root {
-      --bg: #0f1117;
-      --card: #171a23;
-      --border: #262b38;
-      --text: #e5e7eb;
-      --muted: #9ca3af;
-      --accent: #38bdf8;
-      --green: #34d399;
-      --danger: #f87171;
+      --bg: #131316;
+      --card: #191B22;
+      --border: #262933;
+      --text: #ECEEF2;
+      --muted: #9CA3AF;
+      --accent: #38BDF8;
+      --green: #34D399;
+      --danger: #F87171;
     }
     * { box-sizing: border-box; }
     body {
@@ -21,7 +21,7 @@
       padding: 16px;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
       font-size: 13px;
       line-height: 1.5;
     }
@@ -32,7 +32,7 @@
       margin-bottom: 14px;
       gap: 8px;
     }
-    h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    h1 { font-size: 15px; margin: 0; font-weight: 600; }
     .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
     .badge {
       font-size: 11px;
@@ -58,19 +58,20 @@
     }
     .row + .row { border-top: 1px solid var(--border); }
     button {
-      background: #232836;
+      background: #222632;
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 5px 10px;
       font-size: 12px;
       cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
     }
     button:hover { border-color: var(--accent); }
-    button.primary { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+    button.primary { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd; }
     button.danger { color: var(--danger); }
     .section-title {
-      font-size: 12px;
+      font-size: 11.5px;
       text-transform: uppercase;
       letter-spacing: 0.05em;
       color: var(--muted);
@@ -95,7 +96,7 @@
       word-break: break-word;
       max-height: 110px;
       overflow-y: auto;
-      background: #0b0d12;
+      background: #0F1014;
       padding: 8px;
       border-radius: 6px;
       margin-bottom: 8px;
@@ -172,24 +173,33 @@
 
     let latestState = { drafts: [], history: [] };
 
-    async function refresh() {
-      try {
-        const data = await api('/api/state');
-        latestState = data;
-        document.getElementById('autoRestore').checked = Boolean(data.settings?.autoRestore);
-        document.getElementById('closeGuard').checked = Boolean(data.settings?.closeGuard);
+    function applyState(data) {
+      if (!data) return;
+      latestState = data;
+      document.getElementById('autoRestore').checked = Boolean(data.settings?.autoRestore);
+      document.getElementById('closeGuard').checked = Boolean(data.settings?.closeGuard);
 
-        const cdpBadge = document.getElementById('cdpBadge');
-        cdpBadge.textContent = data.runtime?.cdpConnected ? 'CDP: Connected' : 'CDP: Waiting';
-        cdpBadge.className = data.runtime?.cdpConnected ? 'badge ok' : 'badge';
+      const cdpBadge = document.getElementById('cdpBadge');
+      cdpBadge.textContent = data.runtime?.cdpConnected ? 'CDP: Connected' : 'CDP: Waiting';
+      cdpBadge.className = data.runtime?.cdpConnected ? 'badge ok' : 'badge';
 
-        const trayBadge = document.getElementById('trayBadge');
-        trayBadge.textContent = data.runtime?.trayReady ? 'Tray: Active' : 'Tray: Unavailable';
-        trayBadge.className = data.runtime?.trayReady ? 'badge ok' : 'badge';
+      const trayBadge = document.getElementById('trayBadge');
+      trayBadge.textContent = data.runtime?.trayReady ? 'Tray: Active' : 'Tray: Unavailable';
+      trayBadge.className = data.runtime?.trayReady ? 'badge ok' : 'badge';
 
-        renderList('drafts', data.drafts, true);
-        renderList('history', data.history, false);
-      } catch {}
+      renderList('drafts', data.drafts, true);
+      renderList('history', data.history, false);
+    }
+
+    function connectEvents() {
+      const es = new EventSource('/api/events');
+      es.onmessage = (e) => {
+        try { applyState(JSON.parse(e.data)); } catch {}
+      };
+      es.onerror = () => {
+        es.close();
+        setTimeout(connectEvents, 2000);
+      };
     }
 
     async function saveSettings() {
@@ -197,7 +207,6 @@
         autoRestore: document.getElementById('autoRestore').checked,
         closeGuard: document.getElementById('closeGuard').checked
       });
-      refresh();
     }
 
     async function restoreDraft(idx, listKey) {
@@ -212,15 +221,13 @@
 
     async function deleteDraft(conversationId) {
       await api('/api/delete', { conversationId });
-      refresh();
     }
 
     async function minimizeToTray() {
       await api('/api/tray/hide', {});
     }
 
-    refresh();
-    setInterval(refresh, 2500);
+    connectEvents();
   </script>
 </body>
 </html>

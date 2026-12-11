@@ -2,6 +2,15 @@ param(
   [string]$ExePath = "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe"
 )
 
+# Single-instance guard to prevent duplicate tray icons on sidecar restarts
+$createdNew = $false
+$mutex = New-Object System.Threading.Mutex($true, "Local\AgyDraftTraySingleton", [ref]$createdNew)
+if (-not $createdNew) {
+  [Console]::Out.WriteLine('{"event":"already_running"}')
+  [Console]::Out.Flush()
+  exit 0
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName PresentationFramework
@@ -133,7 +142,7 @@ function Toggle-AntigravityWindow {
   }
 }
 
-# Build Antigravity-styled dark WPF context menu window
+# Build Antigravity-styled dark WPF context menu window with native vector mark
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -144,6 +153,8 @@ function Toggle-AntigravityWindow {
         ShowInTaskbar="False"
         SizeToContent="WidthAndHeight"
         ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         FontFamily="Segoe UI, Inter, -apple-system, sans-serif">
   <Window.Resources>
     <Style x:Key="MenuBtn" TargetType="Button">
@@ -161,10 +172,10 @@ function Toggle-AntigravityWindow {
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="#222733"/>
+                <Setter TargetName="Bd" Property="Background" Value="#202531"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="Bd" Property="Background" Value="#2B3140"/>
+                <Setter TargetName="Bd" Property="Background" Value="#2A303F"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -193,21 +204,27 @@ function Toggle-AntigravityWindow {
     </Style>
   </Window.Resources>
 
-  <Border Margin="10" Background="#F513151B" BorderBrush="#2A2F3D" BorderThickness="1" CornerRadius="10" Width="236">
+  <Border x:Name="RootCard" Margin="10" Background="#F5131316" BorderBrush="#282C37" BorderThickness="1" CornerRadius="10" Width="242">
     <Border.Effect>
-      <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.55"/>
+      <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.6"/>
     </Border.Effect>
     <StackPanel Margin="6">
-      <!-- Minimal Header Status -->
+      <!-- Antigravity Branded Status Header -->
       <Grid Margin="10,6,10,6">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#6B7280" VerticalAlignment="Center" Margin="0,0,7,0"/>
-        <TextBlock Grid.Column="1" Text="Antigravity" Foreground="#F3F4F6" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-        <TextBlock x:Name="DraftBadge" Grid.Column="2" Text="0 unsent" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center"/>
+        <Viewbox Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
+          <Canvas Width="180" Height="180">
+            <Path Fill="#FAFAFA" Data="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"/>
+          </Canvas>
+        </Viewbox>
+        <TextBlock Grid.Column="1" Text="Antigravity" Foreground="#F3F4F6" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Ellipse x:Name="StatusDot" Grid.Column="2" Width="6.5" Height="6.5" Fill="#6B7280" VerticalAlignment="Center" Margin="0,0,6,0"/>
+        <TextBlock x:Name="DraftBadge" Grid.Column="3" Text="0 unsent" Foreground="#9CA3AF" FontSize="11" VerticalAlignment="Center"/>
       </Grid>
 
       <Border Height="1" Background="#222632" Margin="4,2,4,4"/>
@@ -227,7 +244,7 @@ function Toggle-AntigravityWindow {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <TextBlock Text="Auto-Restore Drafts" FontSize="12.5" VerticalAlignment="Center"/>
-          <Border x:Name="PillAutoRestore" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="#34D399" VerticalAlignment="Center">
+          <Border x:Name="PillAutoRestore" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="#10B981" VerticalAlignment="Center">
             <Ellipse x:Name="KnobAutoRestore" Width="12" Height="12" Fill="#FFFFFF" HorizontalAlignment="Right" Margin="2"/>
           </Border>
         </Grid>
@@ -241,7 +258,7 @@ function Toggle-AntigravityWindow {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <TextBlock Text="Close Guard" FontSize="12.5" VerticalAlignment="Center"/>
-          <Border x:Name="PillCloseGuard" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="#34D399" VerticalAlignment="Center">
+          <Border x:Name="PillCloseGuard" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="#10B981" VerticalAlignment="Center">
             <Ellipse x:Name="KnobCloseGuard" Width="12" Height="12" Fill="#FFFFFF" HorizontalAlignment="Right" Margin="2"/>
           </Border>
         </Grid>
@@ -284,6 +301,19 @@ $btnOpenDrafts = $menuWin.FindName("BtnOpenDrafts")
 $btnQuit = $menuWin.FindName("BtnQuit")
 
 $brushConverter = New-Object System.Windows.Media.BrushConverter
+$fadeInAnim = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, (New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(90))))
+$ease = New-Object System.Windows.Media.Animation.CubicEase
+$ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+$fadeInAnim.EasingFunction = $ease
+
+# Pre-warm WPF visual tree once at startup for zero-latency first open
+$menuWin.Opacity = 0
+$menuWin.Left = -9999
+$menuWin.Top = -9999
+$menuWin.Show()
+$menuWin.UpdateLayout()
+$menuWin.Hide()
+$menuWin.Opacity = 1
 
 function Set-SwitchVisual($pill, $knob, [bool]$on) {
   if ($on) {
@@ -325,8 +355,8 @@ function Show-AntigravityMenu {
   }
 
   $menuWin.UpdateLayout()
-  $w = if ($menuWin.ActualWidth -gt 0) { $menuWin.ActualWidth } else { 256 }
-  $h = if ($menuWin.ActualHeight -gt 0) { $menuWin.ActualHeight } else { 260 }
+  $w = if ($menuWin.ActualWidth -gt 0) { $menuWin.ActualWidth } else { 262 }
+  $h = if ($menuWin.ActualHeight -gt 0) { $menuWin.ActualHeight } else { 264 }
 
   $cx = $cursor.X / $dpiX
   $cy = $cursor.Y / $dpiY
@@ -345,6 +375,7 @@ function Show-AntigravityMenu {
 
   $menuWin.Left = $left
   $menuWin.Top = $top
+  $menuWin.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fadeInAnim)
   $menuWin.Show()
   [void]$menuWin.Activate()
 }
@@ -412,7 +443,7 @@ $tray.Add_MouseUp({
   }
 })
 
-# Poll stdin commands asynchronously on a WinForms timer
+# Poll stdin commands asynchronously on a high-responsiveness WinForms timer
 $cmdQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
 $readerRunspace = [runspacefactory]::CreateRunspace()
 $readerRunspace.Open()
@@ -432,7 +463,7 @@ $psCmd.Runspace = $readerRunspace
 [void]$psCmd.BeginInvoke()
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 150
+$timer.Interval = 30
 $timer.Add_Tick({
   $cmd = $null
   while ($cmdQueue.TryDequeue([ref]$cmd)) {
@@ -473,3 +504,5 @@ $timer.Start()
 
 Emit-Event @{ event = "tray_ready" }
 [System.Windows.Forms.Application]::Run()
+$mutex.ReleaseMutex()
+$mutex.Dispose()

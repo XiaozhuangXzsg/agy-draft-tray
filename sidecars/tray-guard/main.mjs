@@ -8,7 +8,7 @@ import { TrayBridge } from '../../lib/tray-bridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_HTML_PATH = path.resolve(__dirname, '../../ui/index.html');
-const POLL_MS = 600;
+const RECONNECT_MS = 3000;
 const RESTORE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function readJsonBody(req, maxBytes = 65536) {
@@ -43,6 +43,27 @@ export function startGuardService() {
   let lastConversationId = '';
   let quitting = false;
   const autoRestoredConversations = new Set();
+  const sseClients = new Set();
+
+  function buildFullState() {
+    return {
+      ...store.snapshot(),
+      runtime: {
+        cdpConnected: cdp.connected,
+        trayReady: tray.ready,
+        trayHidden: tray.hidden,
+        platform: process.platform
+      }
+    };
+  }
+
+  function broadcastState() {
+    if (!sseClients.size) return;
+    const line = `data: ${JSON.stringify(buildFullState())}\n\n`;
+    for (const res of sseClients) {
+      try { res.write(line); } catch { sseClients.delete(res); }
+    }
+  }
 
   function syncTrayState() {
     const s = store.getSettings();
@@ -58,11 +79,71 @@ export function startGuardService() {
         ? `Antigravity Draft & Tray (${count} unsent)`
         : 'Antigravity Draft & Tray Guard'
     );
+    broadcastState();
   }
+
+  async function handleComposerEvent(composer) {
+    if (quitting || !composer.found) return;
+    const convId = composer.conversationId || 'global';
+    const text = composer.text || '';
+
+    // Auto-restore once per session when opening an empty composer with a recent unsent draft
+    if (
+      !text.trim() &&
+      store.getSettings().autoRestore &&
+      !autoRestoredConversations.has(convId) &&
+      lastConversationId !== convId
+    ) {
+      const candidate = store.getDraft(convId) || (convId === 'global' ? store.getLatestDraft() : null);
+      autoRestoredConversations.add(convId);
+      if (candidate && candidate.text && Date.now() - new Date(candidate.updatedAt).getTime() < RESTORE_MAX_AGE_MS) {
+        try {
+          const restored = await cdp.restoreComposerText(candidate.text);
+          if (restored) {
+            lastObservedText = candidate.text;
+            lastConversationId = convId;
+            syncTrayState();
+            return;
+          }
+        } catch {}
+      }
+    }
+
+    if (text !== lastObservedText || convId !== lastConversationId) {
+      if (text.trim()) {
+        store.upsertDraft({
+          conversationId: convId,
+          project: composer.project,
+          title: composer.title,
+          text
+        });
+      } else if (lastObservedText.trim() && lastConversationId === convId) {
+        store.markCleared(convId);
+      }
+      lastObservedText = text;
+      lastConversationId = convId;
+      syncTrayState();
+    }
+  }
+
+  cdp.on('composer_event', (evt) => {
+    void handleComposerEvent(evt);
+  });
+
+  cdp.on('connected', () => {
+    syncTrayState();
+  });
+
+  cdp.on('disconnected', () => {
+    syncTrayState();
+  });
 
   tray.on('tray_ready', () => {
     syncTrayState();
   });
+
+  tray.on('hidden', () => broadcastState());
+  tray.on('shown', () => broadcastState());
 
   tray.on('toggle_setting', async ({ key, value }) => {
     if (key !== 'autoRestore' && key !== 'closeGuard') return;
@@ -83,66 +164,30 @@ export function startGuardService() {
 
   tray.start();
 
-  async function syncLoop() {
+  async function ensureConnected() {
     if (quitting) return;
-
     try {
       if (!cdp.connected) {
         await cdp.connect();
         await cdp.setCloseGuard(store.getSettings().closeGuard);
         syncTrayState();
-      }
-
-      const composer = await cdp.readComposerState();
-      if (composer.found) {
-        const convId = composer.conversationId || 'global';
-        const text = composer.text || '';
-
-        // Auto-restore once per session when opening an empty composer with a recent unsent draft
-        if (
-          !text.trim() &&
-          store.getSettings().autoRestore &&
-          !autoRestoredConversations.has(convId) &&
-          lastConversationId !== convId
-        ) {
-          const candidate = store.getDraft(convId) || (convId === 'global' ? store.getLatestDraft() : null);
-          if (candidate && candidate.text && Date.now() - new Date(candidate.updatedAt).getTime() < RESTORE_MAX_AGE_MS) {
-            autoRestoredConversations.add(convId);
-            const restored = await cdp.restoreComposerText(candidate.text);
-            if (restored) {
-              lastObservedText = candidate.text;
-              lastConversationId = convId;
-              return;
-            }
-          }
-          autoRestoredConversations.add(convId);
-        }
-
-        if (text !== lastObservedText || convId !== lastConversationId) {
-          if (text.trim()) {
-            store.upsertDraft({
-              conversationId: convId,
-              project: composer.project,
-              title: composer.title,
-              text
-            });
-          } else if (lastObservedText.trim() && lastConversationId === convId) {
-            store.markCleared(convId);
-          }
-          lastObservedText = text;
-          lastConversationId = convId;
-          syncTrayState();
+      } else {
+        // Lightweight check in case page reloaded and cleared injected binding listener
+        const alive = await cdp.evaluate('Boolean(window.__agyDraftWatcherInstalled)').catch(() => false);
+        if (!alive) {
+          await cdp.installComposerWatcher();
+          await cdp.setCloseGuard(store.getSettings().closeGuard);
         }
       }
     } catch {
-      // CDP may be temporarily unavailable during startup or reload; retry next tick
+      // CDP unavailable during Antigravity startup/reload; retry next tick
     }
   }
 
-  const pollTimer = setInterval(() => {
-    void syncLoop();
-  }, POLL_MS);
-  void syncLoop();
+  const keepAliveTimer = setInterval(() => {
+    void ensureConnected();
+  }, RECONNECT_MS);
+  void ensureConnected();
 
   const port = Number(process.env.SIDECAR_WEB_PORT || process.env.PORT || 0);
   const server = createServer(async (req, res) => {
@@ -160,16 +205,20 @@ export function startGuardService() {
       return;
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/state') {
-      sendJson(res, 200, {
-        ...store.snapshot(),
-        runtime: {
-          cdpConnected: cdp.connected,
-          trayReady: tray.ready,
-          trayHidden: tray.hidden,
-          platform: process.platform
-        }
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
       });
+      res.write(`data: ${JSON.stringify(buildFullState())}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/state') {
+      sendJson(res, 200, buildFullState());
       return;
     }
 
@@ -209,6 +258,7 @@ export function startGuardService() {
       try {
         const body = await readJsonBody(req);
         const deleted = store.deleteDraft(String(body.conversationId || ''));
+        syncTrayState();
         sendJson(res, 200, { ok: deleted });
       } catch (err) {
         sendJson(res, 400, { ok: false, error: err.message });
@@ -233,7 +283,11 @@ export function startGuardService() {
   server.listen(port, '127.0.0.1');
 
   const shutdown = async () => {
-    clearInterval(pollTimer);
+    clearInterval(keepAliveTimer);
+    for (const res of sseClients) {
+      try { res.end(); } catch {}
+    }
+    sseClients.clear();
     tray.stop();
     await cdp.close();
     server.close();
