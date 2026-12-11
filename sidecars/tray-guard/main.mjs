@@ -83,7 +83,23 @@ export function startGuardService() {
   }
 
   async function handleComposerEvent(composer) {
-    if (quitting || !composer.found) return;
+    if (quitting) return;
+
+    if (composer.type === 'minimize_to_tray') {
+      if (composer.found && composer.text && composer.text.trim()) {
+        store.upsertDraft({
+          conversationId: composer.conversationId || 'global',
+          project: composer.project,
+          title: composer.title,
+          text: composer.text
+        });
+      }
+      tray.hide();
+      syncTrayState();
+      return;
+    }
+
+    if (!composer.found) return;
     const convId = composer.conversationId || 'global';
     const text = composer.text || '';
 
