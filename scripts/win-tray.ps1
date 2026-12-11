@@ -43,6 +43,12 @@ public static class AgyWin32 {
   public static extern bool IsWindowVisible(IntPtr hWnd);
 
   [DllImport("user32.dll")]
+  public static extern bool IsZoomed(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsIconic(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
   [DllImport("user32.dll")]
@@ -52,6 +58,7 @@ public static class AgyWin32 {
   public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
   public const int SW_HIDE = 0;
+  public const int SW_SHOWMAXIMIZED = 3;
   public const int SW_SHOW = 5;
   public const int SW_RESTORE = 9;
   public const uint WM_CLOSE = 0x0010;
@@ -86,6 +93,7 @@ public static class AgyWin32 {
 
 $script:cachedHwnd = [IntPtr]::Zero
 $script:isHidden = $false
+$script:wasMaximized = $false
 $script:state = @{
   autoRestore = $true
   closeGuard = $true
@@ -117,6 +125,7 @@ function Is-TargetVisible {
 function Hide-AntigravityWindow {
   $h = Get-TargetWindow
   if ($h -ne [IntPtr]::Zero) {
+    $script:wasMaximized = [AgyWin32]::IsZoomed($h)
     [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_HIDE)
     $script:isHidden = $true
     Emit-Event @{ event = "hidden" }
@@ -126,8 +135,13 @@ function Hide-AntigravityWindow {
 function Show-AntigravityWindow {
   $h = Get-TargetWindow
   if ($h -ne [IntPtr]::Zero) {
-    [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOW)
-    [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_RESTORE)
+    if ($script:wasMaximized -or [AgyWin32]::IsZoomed($h)) {
+      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOWMAXIMIZED)
+    } elseif ([AgyWin32]::IsIconic($h)) {
+      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_RESTORE)
+    } else {
+      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOW)
+    }
     [void][AgyWin32]::SetForegroundWindow($h)
     $script:isHidden = $false
     Emit-Event @{ event = "shown" }
