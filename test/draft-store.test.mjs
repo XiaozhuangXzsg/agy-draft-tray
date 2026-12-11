@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DraftStore } from '../lib/draft-store.mjs';
 import { parseAntigravityUrl, resolveDevToolsEndpoint } from '../lib/cdp-client.mjs';
+import { TrayBridge } from '../lib/tray-bridge.mjs';
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'agy-draft-tray-test-'));
@@ -83,4 +84,24 @@ test('resolveDevToolsEndpoint parses DevToolsActivePort', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('TrayBridge syncState formats sync command cleanly', () => {
+  const sent = [];
+  const bridge = new TrayBridge();
+  bridge.sendCommand = (cmd) => {
+    sent.push(cmd);
+    return true;
+  };
+  const ok = bridge.syncState({
+    autoRestore: true,
+    closeGuard: false,
+    cdpConnected: true,
+    draftCount: 3
+  });
+  assert.equal(ok, true);
+  assert.equal(
+    sent[0],
+    'sync:{"autoRestore":true,"closeGuard":false,"cdpConnected":true,"draftCount":3}'
+  );
 });

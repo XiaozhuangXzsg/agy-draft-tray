@@ -44,6 +44,35 @@ export function startGuardService() {
   let quitting = false;
   const autoRestoredConversations = new Set();
 
+  function syncTrayState() {
+    const s = store.getSettings();
+    const count = store.listDrafts().length;
+    tray.syncState({
+      autoRestore: s.autoRestore,
+      closeGuard: s.closeGuard,
+      cdpConnected: cdp.connected,
+      draftCount: count
+    });
+    tray.updateTooltip(
+      count > 0
+        ? `Antigravity Draft & Tray (${count} unsent)`
+        : 'Antigravity Draft & Tray Guard'
+    );
+  }
+
+  tray.on('tray_ready', () => {
+    syncTrayState();
+  });
+
+  tray.on('toggle_setting', async ({ key, value }) => {
+    if (key !== 'autoRestore' && key !== 'closeGuard') return;
+    const saved = store.updateSettings({ [key]: Boolean(value) });
+    if (key === 'closeGuard' && cdp.connected) {
+      try { await cdp.setCloseGuard(saved.closeGuard); } catch {}
+    }
+    syncTrayState();
+  });
+
   tray.on('quit_requested', async () => {
     quitting = true;
     try {
@@ -61,6 +90,7 @@ export function startGuardService() {
       if (!cdp.connected) {
         await cdp.connect();
         await cdp.setCloseGuard(store.getSettings().closeGuard);
+        syncTrayState();
       }
 
       const composer = await cdp.readComposerState();
@@ -101,13 +131,7 @@ export function startGuardService() {
           }
           lastObservedText = text;
           lastConversationId = convId;
-
-          const count = store.listDrafts().length;
-          tray.updateTooltip(
-            count > 0
-              ? `Antigravity Draft & Tray (${count} unsent)`
-              : 'Antigravity Draft & Tray Guard'
-          );
+          syncTrayState();
         }
       }
     } catch {
@@ -159,6 +183,7 @@ export function startGuardService() {
         if (typeof patch.closeGuard === 'boolean' && cdp.connected) {
           await cdp.setCloseGuard(saved.closeGuard);
         }
+        syncTrayState();
         sendJson(res, 200, { ok: true, settings: saved });
       } catch (err) {
         sendJson(res, 400, { ok: false, error: err.message });
