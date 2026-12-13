@@ -57,43 +57,50 @@ public static class AgyWin32 {
   [DllImport("user32.dll")]
   public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+  [DllImport("user32.dll")]
+  public static extern bool IsWindow(IntPtr hWnd);
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+  public const uint GW_OWNER = 4;
   public const int SW_HIDE = 0;
   public const int SW_SHOWMAXIMIZED = 3;
   public const int SW_SHOW = 5;
   public const int SW_RESTORE = 9;
   public const uint WM_CLOSE = 0x0010;
 
-  public static IntPtr FindAntigravityWindow() {
+  public static IntPtr[] FindAntigravityWindows() {
     var pids = new HashSet<uint>();
     foreach (var p in Process.GetProcessesByName("Antigravity")) {
       pids.Add((uint)p.Id);
     }
-    if (pids.Count == 0) return IntPtr.Zero;
+    var list = new List<IntPtr>();
+    if (pids.Count == 0) return list.ToArray();
 
-    IntPtr found = IntPtr.Zero;
     EnumWindows((hWnd, lParam) => {
       uint pid;
       GetWindowThreadProcessId(hWnd, out pid);
       if (!pids.Contains(pid)) return true;
+      if (GetWindow(hWnd, GW_OWNER) != IntPtr.Zero) return true;
+      var cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, cls.Capacity);
+      if (!cls.ToString().StartsWith("Chrome_WidgetWin_")) return true;
       int len = GetWindowTextLength(hWnd);
       if (len <= 0) return true;
-      var sb = new StringBuilder(len + 1);
-      GetWindowText(hWnd, sb, sb.Capacity);
-      string title = sb.ToString();
-      if (title.Contains("Antigravity")) {
-        found = hWnd;
-        return false;
-      }
+      list.Add(hWnd);
       return true;
     }, IntPtr.Zero);
-    return found;
+    return list.ToArray();
   }
 }
 "@
 
-$script:cachedHwnd = [IntPtr]::Zero
+$script:hiddenWindows = @{}
 $script:isHidden = $false
-$script:wasMaximized = $false
 $script:state = @{
   autoRestore = $true
   closeGuard = $true
@@ -106,43 +113,72 @@ function Emit-Event($obj) {
   [Console]::Out.Flush()
 }
 
-function Get-TargetWindow {
-  if ($script:cachedHwnd -ne [IntPtr]::Zero) {
-    $len = [AgyWin32]::GetWindowTextLength($script:cachedHwnd)
-    if ($len -gt 0) { return $script:cachedHwnd }
+function Get-VisibleTargetWindows {
+  $wins = [AgyWin32]::FindAntigravityWindows()
+  $visible = @()
+  foreach ($h in $wins) {
+    if ([AgyWin32]::IsWindowVisible($h)) { $visible += $h }
   }
-  $h = [AgyWin32]::FindAntigravityWindow()
-  if ($h -ne [IntPtr]::Zero) { $script:cachedHwnd = $h }
-  return $h
+  return $visible
 }
 
 function Is-TargetVisible {
-  $h = Get-TargetWindow
-  if ($h -eq [IntPtr]::Zero) { return (-not $script:isHidden) }
-  return (-not $script:isHidden) -and [AgyWin32]::IsWindowVisible($h)
+  $vis = Get-VisibleTargetWindows
+  return ($vis.Count -gt 0)
 }
 
 function Hide-AntigravityWindow {
-  $h = Get-TargetWindow
-  if ($h -ne [IntPtr]::Zero) {
-    $script:wasMaximized = [AgyWin32]::IsZoomed($h)
-    [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_HIDE)
+  $vis = Get-VisibleTargetWindows
+  if ($vis.Count -gt 0) {
+    foreach ($h in $vis) {
+      $key = $h.ToInt64().ToString()
+      $script:hiddenWindows[$key] = @{
+        hwnd = $h
+        maximized = [AgyWin32]::IsZoomed($h)
+      }
+      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_HIDE)
+    }
     $script:isHidden = $true
-    Emit-Event @{ event = "hidden" }
+    Emit-Event @{ event = "hidden"; count = $vis.Count }
   }
 }
 
 function Show-AntigravityWindow {
-  $h = Get-TargetWindow
-  if ($h -ne [IntPtr]::Zero) {
-    if ($script:wasMaximized -or [AgyWin32]::IsZoomed($h)) {
-      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOWMAXIMIZED)
-    } elseif ([AgyWin32]::IsIconic($h)) {
-      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_RESTORE)
-    } else {
-      [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOW)
+  $restoredAny = $false
+  $keys = @($script:hiddenWindows.Keys)
+  foreach ($k in $keys) {
+    $entry = $script:hiddenWindows[$k]
+    $h = $entry.hwnd
+    if ([AgyWin32]::IsWindow($h)) {
+      if ($entry.maximized -or [AgyWin32]::IsZoomed($h)) {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOWMAXIMIZED)
+      } elseif ([AgyWin32]::IsIconic($h)) {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_RESTORE)
+      } else {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOW)
+      }
+      [void][AgyWin32]::SetForegroundWindow($h)
+      $restoredAny = $true
     }
-    [void][AgyWin32]::SetForegroundWindow($h)
+    $script:hiddenWindows.Remove($k)
+  }
+
+  if (-not $restoredAny) {
+    $wins = [AgyWin32]::FindAntigravityWindows()
+    foreach ($h in $wins) {
+      if ([AgyWin32]::IsZoomed($h)) {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOWMAXIMIZED)
+      } elseif ([AgyWin32]::IsIconic($h)) {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_RESTORE)
+      } else {
+        [void][AgyWin32]::ShowWindow($h, [AgyWin32]::SW_SHOW)
+      }
+      [void][AgyWin32]::SetForegroundWindow($h)
+      $restoredAny = $true
+    }
+  }
+
+  if ($restoredAny) {
     $script:isHidden = $false
     Emit-Event @{ event = "shown" }
   }
@@ -501,8 +537,7 @@ $timer.Add_Tick({
       if ($txt.Length -gt 63) { $txt = $txt.Substring(0, 63) }
       $tray.Text = $txt
     } elseif ($cmd -eq "force_close") {
-      $h = Get-TargetWindow
-      if ($h -ne [IntPtr]::Zero) {
+      foreach ($h in [AgyWin32]::FindAntigravityWindows()) {
         [void][AgyWin32]::PostMessage($h, [AgyWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
       }
     } elseif ($cmd -eq "exit") {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DraftStore } from '../lib/draft-store.mjs';
-import { parseAntigravityUrl, resolveDevToolsEndpoint } from '../lib/cdp-client.mjs';
+import { isAntigravityPageTarget, parseAntigravityUrl, resolveDevToolsEndpoint } from '../lib/cdp-client.mjs';
 import { TrayBridge } from '../lib/tray-bridge.mjs';
 
 function makeTempDir() {
@@ -103,5 +103,28 @@ test('TrayBridge syncState formats sync command cleanly', () => {
   assert.equal(
     sent[0],
     'sync:{"autoRestore":true,"closeGuard":false,"cdpConnected":true,"draftCount":3}'
+  );
+});
+
+test('isAntigravityPageTarget accepts both HTTP and HTTPS local dynamic ports', () => {
+  assert.equal(
+    isAntigravityPageTarget({ type: 'page', url: 'http://127.0.0.1:4351/c/abc?project=demo' }),
+    true
+  );
+  assert.equal(
+    isAntigravityPageTarget({ type: 'page', url: 'https://127.0.0.1:11381/c/abc' }),
+    true
+  );
+  assert.equal(
+    isAntigravityPageTarget({ type: 'page', url: 'http://localhost:5123/' }),
+    true
+  );
+  assert.equal(
+    isAntigravityPageTarget({ type: 'page', url: 'data:text/html,<html></html>' }),
+    false
+  );
+  assert.equal(
+    isAntigravityPageTarget({ type: 'service_worker', url: 'http://127.0.0.1:4351/sw.js' }),
+    false
   );
 });
